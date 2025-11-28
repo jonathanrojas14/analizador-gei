@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Analizador GEI - Mapa Satelital</title>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.3/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.3/dist/leaflet.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: Arial, sans-serif; background: #f0f0f0; }
+        
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px;
+            text-align: center;
+        }
+        
+        .container { max-width: 1400px; margin: 20px auto; padding: 0 20px; }
+        
+        .upload-box {
+            background: white;
+            padding: 30px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .btn {
+            padding: 12px 30px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            margin: 10px 5px;
+        }
+        
+        .btn-primary { background: #667eea; color: white; }
+        .btn-success { background: #28a745; color: white; }
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+        
+        #map {
+            height: 600px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .gas-buttons {
+            text-align: center;
+            margin-bottom: 20px;
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+        }
+        
+        .gas-btn {
+            padding: 12px 30px;
+            margin: 0 10px;
+            border: 2px solid;
+            background: white;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+        }
+        
+        .gas-btn.active { color: white !important; }
+        .gas-btn.co2 { border-color: #dc3545; color: #dc3545; }
+        .gas-btn.co2.active { background: #dc3545; }
+        .gas-btn.ch4 { border-color: #28a745; color: #28a745; }
+        .gas-btn.ch4.active { background: #28a745; }
+        .gas-btn.n2o { border-color: #007bff; color: #007bff; }
+        .gas-btn.n2o.active { background: #007bff; }
+        
+        .stats-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-top: 20px;
+        }
+        
+        .stat-card {
+            background: white;
+            padding: 20px;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        
+        .stat-card h3 { margin-bottom: 15px; border-bottom: 3px solid; padding-bottom: 10px; }
+        .stat-card.co2 h3 { color: #dc3545; border-color: #dc3545; }
+        .stat-card.ch4 h3 { color: #28a745; border-color: #28a745; }
+        .stat-card.n2o h3 { color: #007bff; border-color: #007bff; }
+        
+        .stat-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid #eee;
+        }
+        
+        .hidden { display: none; }
+        .loading { color: #667eea; font-weight: bold; margin: 10px 0; }
+        .error { color: #dc3545; background: #f8d7da; padding: 15px; border-radius: 5px; margin: 10px 0; }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🌍 Analizador de Gases de Efecto Invernadero (GEI)</h1>
+        <p>Visualización con Mapa Satelital ESRI - CO₂, CH₄, N₂O</p>
+    </div>
+
+    <div class="container">
+        <div class="upload-box">
+            <h2>📁 Cargar Archivo .82z</h2>
+            <input type="file" id="fileInput" accept=".82z" class="btn btn-primary">
+            <button id="processBtn" class="btn btn-success" disabled>Procesar Archivo</button>
+            <div id="loading" class="loading hidden">⏳ Procesando...</div>
+            <div id="error" class="error hidden"></div>
+        </div>
+
+        <div id="results" class="hidden">
+            <div class="gas-buttons">
+                <h3>Seleccionar Gas:</h3>
+                <button class="gas-btn co2 active" data-gas="co2">CO₂</button>
+                <button class="gas-btn ch4" data-gas="ch4">CH₄</button>
+                <button class="gas-btn n2o" data-gas="n2o">N₂O</button>
+            </div>
+
+            <div id="map"></div>
+
+            <div class="stats-grid">
+                <div class="stat-card co2">
+                    <h3>📊 CO₂</h3>
+                    <div id="stats-co2"></div>
+                </div>
+                <div class="stat-card ch4">
+                    <h3>📊 CH₄</h3>
+                    <div id="stats-ch4"></div>
+                </div>
+                <div class="stat-card n2o">
+                    <h3>📊 N₂O</h3>
+                    <div id="stats-n2o"></div>
+                </div>
+            </div>
+
+            <div class="stats-grid" style="margin-top: 20px;">
+                <div class="stat-card co2">
+                    <h3>🔴 CO₂ - Punto Mínimo</h3>
+                    <div id="min-co2"></div>
+                </div>
+                <div class="stat-card co2">
+                    <h3>🔴 CO₂ - Punto Máximo</h3>
+                    <div id="max-co2"></div>
+                </div>
+                <div class="stat-card co2">
+                    <h3>🔄 CO₂ - Conversiones</h3>
+                    <div id="conv-co2"></div>
+                </div>
+            </div>
+
+            <div class="stats-grid" style="margin-top: 20px;">
+                <div class="stat-card ch4">
+                    <h3>🟢 CH₄ - Punto Mínimo</h3>
+                    <div id="min-ch4"></div>
+                </div>
+                <div class="stat-card ch4">
+                    <h3>🟢 CH₄ - Punto Máximo</h3>
+                    <div id="max-ch4"></div>
+                </div>
+                <div class="stat-card ch4">
+                    <h3>🔄 CH₄ - Conversiones</h3>
+                    <div id="conv-ch4"></div>
+                </div>
+            </div>
+
+            <div class="stats-grid" style="margin-top: 20px;">
+                <div class="stat-card n2o">
+                    <h3>🔵 N₂O - Punto Mínimo</h3>
+                    <div id="min-n2o"></div>
+                </div>
+                <div class="stat-card n2o">
+                    <h3>🔵 N₂O - Punto Máximo</h3>
+                    <div id="max-n2o"></div>
+                </div>
+                <div class="stat-card n2o">
+                    <h3>🔄 N₂O - Conversiones</h3>
+                    <div id="conv-n2o"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let map = null;
+        let data = null;
+        let markers = [];
+        let polyline = null;
+        let currentGas = 'co2';
+
+        const fileInput = document.getElementById('fileInput');
+        const processBtn = document.getElementById('processBtn');
+        const loading = document.getElementById('loading');
+        const error = document.getElementById('error');
+        const results = document.getElementById('results');
+
+        fileInput.addEventListener('change', () => {
+            processBtn.disabled = !fileInput.files[0];
+        });
+
+        processBtn.addEventListener('click', async () => {
+            const file = fileInput.files[0];
+            if (!file) return;
+
+            const formData = new FormData();
+            formData.append('archivo', file);
+
+            loading.classList.remove('hidden');
+            error.classList.add('hidden');
+            results.classList.add('hidden');
+
+            try {
+                const response = await fetch('/procesar', {
+                    method: 'POST',
+                    body: formData
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    data = result;
+                    initMap();
+                    showStats();
+                    results.classList.remove('hidden');
+                } else {
+                    error.textContent = '❌ Error: ' + result.error;
+                    error.classList.remove('hidden');
+                }
+            } catch (e) {
+                error.textContent = '❌ Error: ' + e.message;
+                error.classList.remove('hidden');
+            } finally {
+                loading.classList.add('hidden');
+            }
+        });
+
+        function initMap() {
+            if (map) {
+                map.remove();
+            }
+
+            const firstPoint = data.puntos[0];
+            map = L.map('map').setView([firstPoint.lat, firstPoint.lon], 16);
+
+            // Mapa satelital ESRI - Configuración EXACTA del que funciona
+            L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+                minZoom: 0,
+                maxZoom: 18,
+                maxNativeZoom: 18,
+                noWrap: false,
+                attribution: 'Esri',
+                subdomains: 'abc',
+                detectRetina: false,
+                tms: false,
+                opacity: 1
+            }).addTo(map);
+
+            updateMap();
+        }
+
+        function updateMap() {
+            // Limpiar marcadores anteriores
+            markers.forEach(m => map.removeLayer(m));
+            markers = [];
+            if (polyline) map.removeLayer(polyline);
+
+            const puntos = data.puntos;
+            const colors = { co2: '#dc3545', ch4: '#28a745', n2o: '#007bff' };
+            const names = { co2: 'CO₂', ch4: 'CH₄', n2o: 'N₂O' };
+
+            // Calcular min/max para escalar círculos
+            const values = puntos.map(p => p[currentGas]).filter(v => v > 0);
+            const minVal = Math.min(...values);
+            const maxVal = Math.max(...values);
+
+            // Dibujar línea de ruta
+            const coords = puntos.map(p => [p.lat, p.lon]);
+            polyline = L.polyline(coords, {
+                color: colors[currentGas],
+                weight: 2,
+                opacity: 0.6,
+                dashArray: '5, 5'
+            }).addTo(map);
+
+            // Agregar marcadores
+            let maxPoint = null;
+            let maxValue = -Infinity;
+
+            puntos.forEach((punto, idx) => {
+                const value = punto[currentGas];
+                if (value <= 0) return;
+
+                const radius = 5 + ((value - minVal) / (maxVal - minVal)) * 15;
+
+                const marker = L.circleMarker([punto.lat, punto.lon], {
+                    radius: radius,
+                    fillColor: colors[currentGas],
+                    color: '#fff',
+                    weight: 2,
+                    opacity: 1,
+                    fillOpacity: 0.7
+                }).addTo(map);
+
+                marker.bindPopup(`
+                    <strong>${names[currentGas]}: ${value.toFixed(2)}</strong><br>
+                    Hora: ${punto.time}<br>
+                    Punto #${idx + 1}
+                `);
+
+                markers.push(marker);
+
+                if (value > maxValue) {
+                    maxValue = value;
+                    maxPoint = punto;
+                }
+            });
+
+            // Marcador del máximo
+            if (maxPoint) {
+                const icon = L.divIcon({
+                    html: '<div style="font-size:24px;">⭐</div>',
+                    className: '',
+                    iconSize: [30, 30]
+                });
+
+                const maxMarker = L.marker([maxPoint.lat, maxPoint.lon], { icon }).addTo(map);
+                maxMarker.bindPopup(`
+                    <strong>🔝 MÁXIMO ${names[currentGas]}</strong><br>
+                    <strong>${maxValue.toFixed(2)}</strong><br>
+                    Hora: ${maxPoint.time}
+                `);
+                markers.push(maxMarker);
+            }
+
+            map.fitBounds(coords, { padding: [50, 50] });
+        }
+
+        function showStats() {
+            const unidades = {
+                co2: 'µmol/mol (ppm)',
+                ch4: 'nmol/mol (ppb)',
+                n2o: 'nmol/mol (ppb)'
+            };
+
+            ['co2', 'ch4', 'n2o'].forEach(gas => {
+                const container = document.getElementById(`stats-${gas}`);
+                const stats = data.stats[gas];
+                
+                if (stats) {
+                    container.innerHTML = `
+                        <div class="stat-row"><span>Unidad:</span><span>${unidades[gas]}</span></div>
+                        <div class="stat-row"><span>Mínimo:</span><span>${stats.min}</span></div>
+                        <div class="stat-row"><span>Máximo:</span><span>${stats.max}</span></div>
+                        <div class="stat-row"><span>Promedio:</span><span>${stats.mean}</span></div>
+                        <div class="stat-row"><span>Registros:</span><span>${stats.count}</span></div>
+                    `;
+                } else {
+                    container.innerHTML = '<p>No hay datos</p>';
+                }
+
+                // Puntos importantes
+                const importantes = data.puntos_importantes[gas];
+                if (importantes) {
+                    // Punto mínimo
+                    document.getElementById(`min-${gas}`).innerHTML = `
+                        <div class="stat-row"><span>Valor:</span><span>${importantes.min_point.value}</span></div>
+                        <div class="stat-row"><span>Latitud:</span><span>${importantes.min_point.lat}</span></div>
+                        <div class="stat-row"><span>Longitud:</span><span>${importantes.min_point.lon}</span></div>
+                        <div class="stat-row"><span>Hora:</span><span>${importantes.min_point.time}</span></div>
+                    `;
+
+                    // Punto máximo
+                    document.getElementById(`max-${gas}`).innerHTML = `
+                        <div class="stat-row"><span>Valor:</span><span>${importantes.max_point.value}</span></div>
+                        <div class="stat-row"><span>Latitud:</span><span>${importantes.max_point.lat}</span></div>
+                        <div class="stat-row"><span>Longitud:</span><span>${importantes.max_point.lon}</span></div>
+                        <div class="stat-row"><span>Hora:</span><span>${importantes.max_point.time}</span></div>
+                    `;
+
+                    // Conversiones
+                    const conv = importantes.conversiones;
+                    let convHTML = '';
+                    
+                    if (gas === 'ch4') {
+                        convHTML = `
+                            <div class="stat-row"><span>ppb/min:</span><span>${conv.ppb_min}</span></div>
+                            <div class="stat-row"><span>nanomol/m²/s:</span><span>${conv.nanomol_m2_s}</span></div>
+                        `;
+                    } else if (gas === 'co2') {
+                        convHTML = `
+                            <div class="stat-row"><span>ppm/min:</span><span>${conv.ppm_min}</span></div>
+                            <div class="stat-row"><span>µmol/m²/s:</span><span>${conv.micromol_m2_s}</span></div>
+                        `;
+                    } else if (gas === 'n2o') {
+                        convHTML = `
+                            <div class="stat-row"><span>ppb/min:</span><span>${conv.ppb_min}</span></div>
+                            <div class="stat-row"><span>µmol/m²/s:</span><span>${conv.micromol_m2_s}</span></div>
+                        `;
+                    }
+                    
+                    document.getElementById(`conv-${gas}`).innerHTML = convHTML;
+                }
+            });
+        }
+
+        // Botones de gas
+        document.querySelectorAll('.gas-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                document.querySelectorAll('.gas-btn').forEach(b => b.classList.remove('active'));
+                this.classList.add('active');
+                currentGas = this.getAttribute('data-gas');
+                if (map) updateMap();
+            });
+        });
+    </script>
+</body>
+</html>
